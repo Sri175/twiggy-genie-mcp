@@ -22,11 +22,13 @@ async function token(p: object): Promise<string> {
 async function client(tok: string) {
   const c = new Client({ name: "t", version: "1" });
   await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${tok}` } } }));
+  await c.listTools(); // caches outputSchema in the SDK client, matching real MCP clients
   return c;
 }
 const call = async (c: Client, name: string, args: Record<string, unknown> = {}) => {
   const r: any = await c.callTool({ name, arguments: args });
-  return { err: r.isError ? (r.structuredContent?.error_code ?? "SCHEMA_INVALID") : null, data: r.structuredContent };
+  const parsed = r.structuredContent ?? (() => { try { return JSON.parse(r.content?.[0]?.text ?? "{}"); } catch { return { message: r.content?.[0]?.text }; } })();
+  return { err: r.isError ? (parsed?.error_code ?? "SCHEMA_INVALID") : null, data: parsed };
 };
 
 describe("guard unit", () => {

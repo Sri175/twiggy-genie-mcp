@@ -33,11 +33,11 @@ function ok<T extends Record<string, unknown>>(data: T) {
 function fail(e: unknown) {
   if (e instanceof S.ServiceError) {
     const data = { error_code: e.code, message: e.message };
-    return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(data) }], structuredContent: data };
+    return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(data) }] };
   }
   console.error("[mcp] internal error", e);
   const data = { error_code: "INTERNAL", message: "internal error" };
-  return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(data) }], structuredContent: data };
+  return { isError: true, content: [{ type: "text" as const, text: JSON.stringify(data) }] };
 }
 const run = <A, R extends Record<string, unknown>>(fn: (a: A) => R) => async (a: A) => { try { return ok(fn(a)); } catch (e) { return fail(e); } };
 
