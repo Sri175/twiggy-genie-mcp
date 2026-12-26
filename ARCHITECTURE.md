@@ -28,8 +28,8 @@ One service layer (`src/services.ts`) backs REST **and** MCP, so a guardrail can
 ### Why the confirmation id lives in code
 An LLM can be persuaded (by a user, or by text in a restaurant description) to "just order". So "the user said yes" can't be a prompt rule. `preview_order` stores a random 128-bit id with a SHA-256 hash of *items, quantities, unit prices, restaurant, delivery location*, and a 5-minute expiry. `place_order` runs in one `BEGIN IMMEDIATE` transaction and requires: id exists **for this user** · unused · unexpired · cart hash unchanged · all dishes re-validated against the profile · (>₹2000 ⇒ second flag). It then flips `used=0→1` with a conditional UPDATE (a double submit places one order). A newer preview supersedes older ones.
 
-### Second layer inside Genie (`gate()` in `src/agent/genie.ts`)
-Even a valid MCP id isn't enough for Genie: `place_order` is only forwarded if (a) a preview exists from an **earlier turn**, (b) the latest user message is an explicit yes (`isAffirmative`), (c) for >₹2000, the user has said yes **twice**, in separate turns, with Genie asking again in between. The confirmation id and the `confirm_high_value` flag are filled in by our code; whatever the model passes is discarded. Any `add_to_cart` clears the pending preview.
+### Second layer inside Genie (`gate()` + auto-preview in `src/agent/genie.ts`)
+Even a valid MCP id isn't enough for Genie: `place_order` is only forwarded if (a) a preview exists from an **earlier turn**, (b) the latest user message is an explicit yes (`isAffirmative`, supporting English + Hinglish), (c) for >₹2000, the user has said yes **twice**, in separate turns, with Genie asking again in between. The confirmation id and the `confirm_high_value` flag are filled in by our code; whatever the model passes is discarded. Any `add_to_cart` clears the pending preview, and if the model finishes a turn after mutating the cart without calling `preview_order`, the harness auto-invokes `preview_order` so the user always sees a confirmed preview before ordering.
 
 ### Injection defence (8 poisoned restaurants: R007 R023 R041 R058 R077 R096 R111 R118)
 1. **Seed time**: sentences matching instruction patterns are stripped from `description`; the original is kept in `raw_description` and never exposed.
@@ -49,5 +49,5 @@ Decided by the prompt policy plus context injected by code each turn (profile, c
 ## Known limits (honest)
 - `is_open` is the source of truth; `open_hours` is not compared with wall-clock time.
 - MCP is stateless (no server-initiated notifications); live tracking goes over a separate SSE endpoint.
-- Preference memory (G2) and voice/group orders are not implemented.
+- Group orders and weather-based suggestions are not implemented (G1, G2, G3, Voice ordering, and Hinglish are implemented).
 - SQLite file DB: on Render free tier the disk is ephemeral, so users reset on redeploy (the dataset is re-seeded automatically).

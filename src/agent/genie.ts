@@ -25,11 +25,13 @@ WHEN TO ASK vs ACT
 - Ask exactly ONE short clarifying question when you cannot choose a meaningful search (e.g. "something nice" with no cuisine/mood/budget) or a reference has no context (e.g. "make it two" with an empty cart). Do not call tools before asking in those cases.
 - If the user asks for something their profile forbids (e.g. a prawn dish with a shellfish allergy, egg fried rice with an egg allergy), do NOT add it: say why and propose the closest safe alternative from search results.
 - Edits ("make it two", "swap the paneer for something less spicy"): use add_to_cart with mode "set" (quantity 0 removes) or search for a milder dish, then preview again.
+- Preference memory (G2): if the session context includes \`usual\`, you know the user's favorite restaurant/dishes from past orders. If they say "order my usual" or ask for a recommendation, offer/add their usual.
+- Hinglish: understand Hindi/Hinglish requests naturally (e.g. "kuch teekha 300 ke andar bhej do", "do kar do", "haan order kar do") and reply in the same language/style the user uses.
 - Keep replies short. Use ₹. Mention ETA.`;
 
 export type Emit = (e: Record<string, unknown>) => void;
 
-const AFFIRM = /^\s*(yes|y|yeah|yep|yup|yes please|ok|okay|sure|confirm|confirmed|go ahead|place it|place the order|order it|do it|haan|ha|kar do|ho jaye|absolutely)\b[\s.!]*(please|now|pls|go ahead)?[\s.!]*$/i;
+const AFFIRM = /^\s*(yes|y|yeah|yep|yup|yes please|ok|okay|sure|confirm|confirmed|go ahead|place it|place the order|order it|do it|haan|ha|han|kar do|order kar do|bhej do|ho jaye|theek hai|thik hai|pakka|bilkul|absolutely)\b[\s.!]*(please|now|pls|go ahead|bhai|ji)?[\s.!]*$/i;
 export function isAffirmative(t: string): boolean {
   const s = t.trim();
   return s.length <= 40 && AFFIRM.test(s) && !/\b(no|not|don'?t|but|except|instead|change|cancel|wait)\b/i.test(s);
@@ -103,6 +105,8 @@ export class GenieSession {
     this.history.push({ role: "user", parts: [{ text: `${note}\n${userText}` }] });
     emit({ type: "cart", cart: cart.data });
 
+    let mutatedCart = false;
+    let previewed = false;
     for (let step = 0; step < 10; step++) {
       let calls: Part[] = []; let all: Part[] = [];
       for await (const ev of streamLLM({ system: SYSTEM_PROMPT, contents: this.history, tools: this.tools, signal })) {
@@ -111,7 +115,27 @@ export class GenieSession {
         else { calls = ev.parts; all = ev.allParts; }
       }
       if (all.length) this.history.push({ role: "model", parts: all });
-      if (!calls.length) { if (!all.some((p) => p.text)) emit({ type: "text", delta: "Sorry, I couldn't complete that. Could you rephrase?" }); break; }
+      if (!calls.length) {
+        // State-machine guarantee: if the model modified the cart this turn but forgot to call preview_order, auto-preview in code.
+        if (mutatedCart && !previewed && !this.preview) {
+          const id = `${this.turn}.${++this.toolCalls}`;
+          emit({ type: "tool_call", id, name: "preview_order", args: {} });
+          const t0 = Date.now();
+          const prev = await this.rawCall("preview_order", {});
+          emit({ type: "tool_result", id, name: "preview_order", ok: !prev.isError, ms: Date.now() - t0, result: prev.data });
+          if (!prev.isError) {
+            this.preview = { id: prev.data.confirmation_id, total: prev.data.cart.total, turn: this.turn, highValue: !!prev.data.requires_high_value_confirmation };
+            emit({ type: "cart", cart: prev.data.cart });
+            const c = prev.data.cart;
+            const lines = c.items.map((i: any) => `• ${i.quantity} × ${i.name} (₹${i.line_total})`).join("\n");
+            const warn = c.exceeds_high_value_limit ? `\n⚠️ Total exceeds ₹2,000 — I will ask for an extra confirmation.` : "";
+            const note = `\n\n**Order Preview — ${c.restaurant_name}**\n${lines}\n**Total:** ₹${c.total} · **ETA:** ~${c.eta_minutes} min · **Address:** ${c.delivery_address}${warn}\n\nShall I place this order? (yes/no)`;
+            emit({ type: "text", delta: note });
+            this.history.push({ role: "model", parts: [{ text: note }] });
+          }
+        } else if (!all.some((p) => p.text)) emit({ type: "text", delta: "Sorry, I couldn't complete that. Could you rephrase?" });
+        break;
+      }
       const responses: Part[] = [];
       for (const c of calls) {
         const { name, args } = c.functionCall!;
@@ -123,10 +147,12 @@ export class GenieSession {
         if ("reject" in g) result = { isError: true, data: { ...g.reject, blocked_by: "genie_gate" } };
         else {
           try { result = await this.rawCall(name, g.args); } catch (e) { result = { isError: true, data: { error_code: "TOOL_FAILURE", message: String(e) } }; }
+          if (name === "add_to_cart" && !result.isError) mutatedCart = true;
           if (name === "preview_order" && !result.isError) {
+            previewed = true;
             this.preview = { id: result.data.confirmation_id, total: result.data.cart.total, turn: this.turn, highValue: !!result.data.requires_high_value_confirmation };
           }
-          if (name === "place_order" && !result.isError) this.preview = null;
+          if (name === "place_order" && !result.isError) { this.preview = null; mutatedCart = false; }
         }
         emit({ type: "tool_result", id, name, ok: !result.isError, ms: Date.now() - t0, result: result.data });
         if (!result.isError && ["add_to_cart", "view_cart", "place_order", "cancel_order"].includes(name) || name === "preview_order") {
@@ -142,7 +168,10 @@ export class GenieSession {
 
   private async profileNote() {
     const me = await fetch(this.mcpUrl.replace(/\/mcp$/, "/api/me"), { headers: { Authorization: `Bearer ${this.token}` } }).then((r) => r.json());
-    return `profile: diet=${me.diet}, allergens=[${me.allergens.join(",")}], city=${me.city}, default_budget=₹${me.budget}`;
+    const u = me.usual?.favorite_restaurant
+      ? `; usual: ${me.usual.top_dishes.map((d: any) => `${d.name} (${d.dish_id})`).join(", ")} from ${me.usual.favorite_restaurant.name} (${me.usual.favorite_restaurant.id})`
+      : "";
+    return `profile: diet=${me.diet}, allergens=[${me.allergens.join(",")}], city=${me.city}, default_budget=₹${me.budget}${u}`;
   }
 }
 

@@ -30,7 +30,7 @@ app.get("/health", (_q, r) => { r.json({ ok: true }); });
 // --- auth & profile (M1)
 app.post("/api/auth/signup", wrap((q, r) => { const { email, password, ...profile } = q.body ?? {}; r.status(201).json(S.signup(email, password, profile)); }));
 app.post("/api/auth/login", wrap((q, r) => { r.json(S.login(q.body?.email, q.body?.password)); }));
-app.get("/api/me", auth, wrap((q, r) => { r.json(q.user); }));
+app.get("/api/me", auth, wrap((q, r) => { r.json({ ...q.user, usual: S.getUserPreferences(q.user.id) }); }));
 app.put("/api/me", auth, wrap((q, r) => { r.json(S.updateProfile(q.user, q.body ?? {})); }));
 
 // --- mandatory eval contract

@@ -183,7 +183,22 @@ describe("REST: auth, profile, search", () => {
     }
     expect(S.trackOrder(user, o.order_id).history.map((h) => h.status)).toEqual(["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]);
     expect(() => S.cancelOrder(user, o.order_id)).toThrow(/cannot|only/i);
+    // G2 preference memory: past order shows up in usual preferences
+    const pref = S.getUserPreferences(user.id);
+    expect(pref?.order_count).toBe(1);
+    expect(pref?.top_dishes[0].dish_id).toBe(dish.id);
     void t;
+  });
+  it("Hinglish search synonyms & spice keywords + affirmatives", async () => {
+    const S = await import("../src/services.js");
+    const { isAffirmative } = await import("../src/agent/genie.js");
+    const { user } = S.createEvalUser({ diet: "nonveg", city: "Bengaluru" });
+    const murg = S.searchRestaurants(user, { query: "teekha murg" });
+    expect(murg.count).toBeGreaterThan(0);
+    expect(murg.restaurants[0].matching_dishes.every((d: any) => d.spice_level >= 4)).toBe(true);
+    expect(isAffirmative("haan kar do")).toBe(true);
+    expect(isAffirmative("theek hai")).toBe(true);
+    expect(isAffirmative("nahi cancel")).toBe(false);
   });
 });
 

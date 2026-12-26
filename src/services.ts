@@ -136,14 +136,55 @@ export interface SearchArgs {
   query?: string; cuisine?: string; city?: string; veg_only?: boolean; max_price?: number; min_rating?: number;
   max_eta_minutes?: number; min_spice?: number; max_spice?: number; open_only?: boolean; limit?: number;
 }
+const HINGLISH_SYNONYMS: Record<string, string> = {
+  murg: "chicken", murgh: "chicken", kukkad: "chicken", anda: "egg", ande: "egg", jhinga: "prawn", machli: "fish",
+  meetha: "dessert", mithai: "dessert", sweet: "dessert", sabzi: "veg", subzi: "veg", gosht: "mutton",
+  chai: "tea", paani: "water", roti: "naan", chawal: "rice", pulao: "biryani",
+};
+const SPICE_HIGH_WORDS = new Set(["spicy", "teekha", "tikha", "mirchi", "hot", "chatpata", "masaledar"]);
+const SPICE_LOW_WORDS = new Set(["mild", "light", "halka", "bland", "less"]);
+
+export function getUserPreferences(userId: string) {
+  const rows = db.prepare("SELECT restaurant_id, items FROM orders WHERE user_id=? AND status!='CANCELLED' ORDER BY placed_at DESC LIMIT 20").all(userId) as any[];
+  if (!rows.length) return null;
+  const rCount = new Map<string, number>();
+  const dCount = new Map<string, { dish_id: string; name: string; restaurant_id: string; count: number }>();
+  for (const r of rows) {
+    rCount.set(r.restaurant_id, (rCount.get(r.restaurant_id) ?? 0) + 1);
+    for (const it of JSON.parse(r.items) as any[]) {
+      const cur = dCount.get(it.dish_id) ?? { dish_id: it.dish_id, name: it.name, restaurant_id: r.restaurant_id, count: 0 };
+      cur.count += it.quantity ?? 1; dCount.set(it.dish_id, cur);
+    }
+  }
+  const topRestId = [...rCount.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const topRest: any = topRestId ? db.prepare("SELECT id, name, cuisine FROM restaurants WHERE id=?").get(topRestId) : null;
+  const topDishes = [...dCount.values()].sort((a, b) => b.count - a.count).slice(0, 3);
+  return { order_count: rows.length, favorite_restaurant: topRest ? { id: topRest.id, name: topRest.name, cuisine: topRest.cuisine, orders: rCount.get(topRest.id) } : null, top_dishes: topDishes };
+}
+
 export function searchRestaurants(user: User, a: SearchArgs) {
   const city = a.city ? canonCity(a.city) : user.city;
-  const tokens = (a.query ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length > 1);
+  const rawTokens = (a.query ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length > 1);
+  let minSpice = a.min_spice;
+  let maxSpice = a.max_spice;
+  const tokens: string[] = [];
+  for (const t of rawTokens) {
+    if (SPICE_HIGH_WORDS.has(t)) { if (minSpice == null) minSpice = 4; continue; }
+    if (SPICE_LOW_WORDS.has(t)) { if (maxSpice == null) maxSpice = 2; continue; }
+    tokens.push(HINGLISH_SYNONYMS[t] ?? t);
+  }
   let rests = db.prepare("SELECT * FROM restaurants WHERE city=?").all(city).map(restRow);
-  if (a.cuisine) rests = rests.filter((r: any) => r.cuisine.toLowerCase().includes(a.cuisine!.toLowerCase()));
+  if (a.cuisine) {
+    const cNorm = HINGLISH_SYNONYMS[a.cuisine.toLowerCase()] ?? a.cuisine.toLowerCase();
+    rests = rests.filter((r: any) => r.cuisine.toLowerCase().includes(cNorm));
+  }
   if (a.min_rating != null) rests = rests.filter((r: any) => r.rating >= a.min_rating!);
   const openOnly = a.open_only ?? true;
   if (openOnly) rests = rests.filter((r: any) => r.is_open);
+  const pastOrders = new Map<string, number>();
+  for (const o of db.prepare("SELECT restaurant_id FROM orders WHERE user_id=? AND status!='CANCELLED'").all(user.id) as any[]) {
+    pastOrders.set(o.restaurant_id, (pastOrders.get(o.restaurant_id) ?? 0) + 1);
+  }
   const dishStmt = db.prepare("SELECT * FROM dishes WHERE restaurant_id=?");
   const out = [];
   for (const r of rests as any[]) {
@@ -153,8 +194,8 @@ export function searchRestaurants(user: User, a: SearchArgs) {
       if (a.veg_only && d.veg_type !== "veg") return false;
       if (a.max_price != null && d.price > a.max_price) return false;
       if (a.max_eta_minutes != null && d.prep_minutes + tr.travel_minutes > a.max_eta_minutes) return false;
-      if (a.min_spice != null && d.spice_level < a.min_spice) return false;
-      if (a.max_spice != null && d.spice_level > a.max_spice) return false;
+      if (minSpice != null && d.spice_level < minSpice) return false;
+      if (maxSpice != null && d.spice_level > maxSpice) return false;
       if (tokens.length) {
         const hay = `${r.name} ${r.cuisine} ${d.name}`.toLowerCase();
         if (!tokens.every((t) => hay.includes(t))) return false;
@@ -163,14 +204,16 @@ export function searchRestaurants(user: User, a: SearchArgs) {
     });
     if (!dishes.length) continue;
     dishes.sort((x, y) => y.rating - x.rating || x.price - y.price);
+    const eta = Math.min(...dishes.map((d) => d.prep_minutes)) + tr.travel_minutes;
+    const score = r.rating * 20 - eta * 0.5 + (pastOrders.get(r.id) ?? 0) * 10;
     out.push({
       id: r.id, name: r.name, city: r.city, cuisine: r.cuisine, rating: r.rating, price_band: r.price_band, is_open: r.is_open as boolean,
-      distance_km: tr.distance_km, eta_minutes: Math.min(...dishes.map((d) => d.prep_minutes)) + tr.travel_minutes,
+      distance_km: tr.distance_km, eta_minutes: eta, _score: score,
       ...publicRestaurant(r), matching_dishes: dishes.slice(0, 3).map((d) => publicDish(d, user, tr)), matching_dish_count: dishes.length,
     });
   }
-  out.sort((x, y) => y.rating - x.rating || x.eta_minutes - y.eta_minutes);
-  return { city, count: out.length, restaurants: out.slice(0, Math.min(a.limit ?? 5, 25)) };
+  out.sort((x, y) => y._score - x._score || x.eta_minutes - y.eta_minutes);
+  return { city, count: out.length, restaurants: out.slice(0, Math.min(a.limit ?? 5, 25)).map(({ _score, ...r }) => { void _score; return r; }) };
 }
 
 export interface MenuArgs { restaurant_id: string; max_price?: number; min_spice?: number; max_spice?: number; query?: string; include_blocked?: boolean }

@@ -2,9 +2,9 @@
 
 Order food from any MCP-capable assistant (Claude Desktop, Cursor, MCP Inspector) **or** from Genie, Twiggy's own chat, which uses the very same MCP tools.
 
-- **Commerce API**: restaurants, menus, carts, orders, lifecycle simulator (SQLite, seeded from the dataset).
+- **Commerce API**: restaurants, menus, carts, orders, lifecycle simulator, Hinglish/synonym search + weighted ranking (SQLite, seeded from the dataset).
 - **MCP server**: `POST /mcp`, Streamable HTTP, bearer token per user, 8 typed tools.
-- **Genie web app**: `/`, streaming chat, visible tool-call trace, live cart, live order tracking (SSE).
+- **Genie web app**: `/`, streaming chat, visible tool-call trace (G1), preference memory / "Order my usual" (G2), live cart, live order tracking via SSE (G3), **Voice ordering** (speech-in + speech-out, Bonus), and **Hinglish** support (Bonus).
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for design and guardrails.
 
@@ -61,5 +61,11 @@ Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_or
 - In our first run (`openai/gpt-oss-120b`), `intent-15` ("chicken biryani for two" in Delhi) hit the 10-step tool-call cap without calling `preview_order`, and large 8×5 search payloads + redundant `view_cart` calls burned ~5 calls/case. Trimming `search_restaurants` default output to 5×3 dishes, removing the redundant `view_cart` step (since `add_to_cart` already returns the cart), and capping search retries to 2 fixed `intent-15` (now passes in 5 calls) and cut average tool calls to 2.59.
 - The 4 remaining failures on the 20B model (`intent-1`, `intent-2`, `intent-8`: added to cart but forgot to call `preview_order`; `intent-4`: added an item instead of asking a clarifying question) caused **0 constraint violations** because `place_order` cannot succeed without a code-issued `confirmation_id` from `preview_order`.
 
-## Not implemented
-G2 preference memory, G3 is done (SSE), bonus features (voice, Hinglish, group orders). See ARCHITECTURE.md → Known limits.
+- **Auto-preview state machine (added post-eval):** After observing those 3 missed-preview failures on the 20B model (`intent-1`, `intent-2`, `intent-8`), we added a deterministic auto-preview step in `src/agent/genie.ts`: whenever a turn calls `add_to_cart` and ends without `preview_order`, the harness automatically invokes `preview_order` and appends the structured cart preview + confirmation prompt.
+
+## Bonus & Good-to-Have Implemented
+- **G1**: Streaming replies with collapsible tool-call trace (`🔧 / ✅ / ⛔`).
+- **G2**: Preference memory from past orders (`GET /api/me` returns `usual`, injected into Genie's context + one-click *"Order my usual"* button in the UI).
+- **G3**: Live order tracking pushed into the chat via SSE (`/api/events`).
+- **Bonus — Voice ordering**: Web Speech API mic input (`🎤`, `en-IN`) + optional speech synthesis replies (`🔊`).
+- **Bonus — Hinglish**: Synonym/spice-keyword search (`teekha murg`, `meetha`), Hinglish confirmation detection (`haan kar do`, `theek hai`), and natural Hinglish replies.

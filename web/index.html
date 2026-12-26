@@ -38,11 +38,11 @@ aside{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
 </div>
 <main id="app" hidden>
   <section id="chat"><div id="log"></div>
-    <form id="f"><input id="msg" type="text" placeholder='Try: "order something spicy under ₹300 that arrives in 30 minutes, no peanuts"' autocomplete="off"><button class="pri">Send</button></form></section>
+    <form id="f"><button type="button" class="ghost" id="mic" title="Voice input (English / Hinglish)">🎤</button><button type="button" class="ghost" id="tts" title="Toggle voice replies">🔇</button><input id="msg" type="text" placeholder='Try English or Hinglish: "kuch spicy under ₹300, no peanuts"' autocomplete="off"><button class="pri">Send</button></form></section>
   <aside>
     <div class="card"><h3>Your cart</h3><div id="cart" class="mut">Empty</div></div>
     <div class="card"><h3>Order tracking (live)</h3><div id="orders" class="mut">No orders yet</div></div>
-    <div class="card"><h3>Profile</h3><div id="prof" class="mut"></div><button class="ghost" id="reset" style="margin-top:8px">New conversation</button> <button class="ghost" id="logout">Log out</button></div>
+    <div class="card"><h3>Profile &amp; Usual</h3><div id="prof" class="mut"></div><div id="usual" style="margin-top:8px"></div><button class="ghost" id="reset" style="margin-top:8px">New conversation</button> <button class="ghost" id="logout">Log out</button></div>
   </aside>
 </main>
 <script>
@@ -58,9 +58,19 @@ $("#reset").onclick=async()=>{await fetch("/api/chat/reset",{method:"POST",heade
 async function start(){const r=await fetch("/api/me",{headers:H()});if(!r.ok){localStorage.removeItem("tw_token");return}
  const me=await r.json();$("#auth").hidden=true;$("#app").hidden=false;$("#who").textContent=me.email;
  $("#prof").innerHTML=`${esc(me.diet)} · allergens: ${esc(me.allergens.join(", ")||"none")}<br>${esc(me.city)} · budget ₹${me.budget}<br>${esc(me.address)}`;
+ if(me.usual?.favorite_restaurant){$("#usual").innerHTML=`<button class="pri" id="usualBtn" style="width:100%;font-size:13px">⭐ Order my usual (${esc(me.usual.favorite_restaurant.name)})</button>`;$("#usualBtn").onclick=()=>sendText("Order my usual from "+me.usual.favorite_restaurant.name);}
  renderCart(await (await fetch("/api/cart",{headers:H()})).json());
  const o=await (await fetch("/api/orders",{headers:H()})).json();o.orders.slice(0,3).forEach(renderOrder);liveEvents();
- if(!$("#log").children.length)bubble("a","Hi! Tell me what you feel like eating — I'll respect your diet and allergens, and I always show a preview before ordering.")}
+ if(!$("#log").children.length)bubble("a","Hi! Tell me what you feel like eating (English, Hinglish, or tap 🎤 to speak) — I'll respect your diet and allergens, and always show a preview before ordering.")}
+let speakOn=false;
+$("#tts").onclick=()=>{speakOn=!speakOn;$("#tts").textContent=speakOn?"🔊":"🔇";if(!speakOn&&window.speechSynthesis)speechSynthesis.cancel()};
+function speak(t){if(!speakOn||!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t.replace(/[*•_#]/g,"").slice(0,400));u.lang="en-IN";speechSynthesis.speak(u)}
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+if(!SR)$("#mic").style.display="none";
+else{const rec=new SR();rec.lang="en-IN";rec.interimResults=false;let listening=false;
+ rec.onresult=e=>{const tr=e.results[0][0].transcript;$("#msg").value=tr;sendText(tr)};
+ rec.onend=()=>{listening=false;$("#mic").textContent="🎤"};
+ $("#mic").onclick=()=>{if(listening){rec.stop();return}listening=true;$("#mic").textContent="🔴";rec.start()}}
 function bubble(c,t){const d=document.createElement("div");d.className="m "+c;d.textContent=t;$("#log").append(d);$("#log").scrollTop=1e9;return d}
 function renderCart(c){if(!c||!c.items.length){$("#cart").innerHTML='<span class="mut">Empty</span>';return}
  $("#cart").innerHTML=`<b>${esc(c.restaurant_name)}</b>`+c.items.map(i=>`<div class="row"><span>${i.quantity} × ${esc(i.name)}</span><span>₹${i.line_total}</span></div>`).join("")+
@@ -72,15 +82,17 @@ async function liveEvents(){ // G3: SSE order updates, pushed into chat too
  for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
   while((i=buf.indexOf("\n\n"))>=0){const ev=buf.slice(0,i);buf=buf.slice(i+2);const m=/^data: (.*)$/m.exec(ev);if(!m)continue;const o=JSON.parse(m[1]);
    const prev=orders[o.order_id];renderOrder(o);if(!prev||prev.status!==o.status)bubble("a",`📦 Order ${o.order_id}: ${o.status.replaceAll("_"," ")}`)}}}
-$("#f").onsubmit=async e=>{e.preventDefault();const t=$("#msg").value.trim();if(!t)return;$("#msg").value="";bubble("u",t);
- let cur=null;const calls={};
+async function sendText(t){t=t.trim();if(!t)return;$("#msg").value="";bubble("u",t);
+ let cur=null,fullReply="";const calls={};
  const r=await fetch("/api/chat",{method:"POST",headers:H(),body:JSON.stringify({message:t})});const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
  for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
   while((i=buf.indexOf("\n\n"))>=0){const ev=buf.slice(0,i);buf=buf.slice(i+2);if(!ev.startsWith("data: "))continue;const e=JSON.parse(ev.slice(6));
-   if(e.type==="text"){if(!cur)cur=bubble("a","");cur.textContent+=e.delta;$("#log").scrollTop=1e9}
+   if(e.type==="text"){if(!cur)cur=bubble("a","");cur.textContent+=e.delta;fullReply+=e.delta;$("#log").scrollTop=1e9}
    else if(e.type==="tool_call"){cur=null;const d=document.createElement("details");d.className="t";d.innerHTML=`<summary>🔧 ${e.name}(${esc(JSON.stringify(e.args))}) …</summary><pre></pre>`;$("#log").append(d);calls[e.id]=d}
    else if(e.type==="tool_result"){const d=calls[e.id];d.className="t"+(e.ok?"":" err");d.querySelector("summary").textContent=`${e.ok?"✅":"⛔"} ${e.name} · ${e.ms}ms`+(e.ok?"":` · ${e.result.error_code}`);d.querySelector("pre").textContent=JSON.stringify(e.result,null,1).slice(0,2500)}
    else if(e.type==="cart")renderCart(e.cart);
-   else if(e.type==="error")bubble("a","⚠️ "+e.message)}}};
+   else if(e.type==="done"){if(fullReply)speak(fullReply)}
+   else if(e.type==="error")bubble("a","⚠️ "+e.message)}}}
+$("#f").onsubmit=e=>{e.preventDefault();sendText($("#msg").value)};
 if(token)start();
 </script></body></html>
