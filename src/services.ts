@@ -166,11 +166,11 @@ export function searchRestaurants(user: User, a: SearchArgs) {
     out.push({
       id: r.id, name: r.name, city: r.city, cuisine: r.cuisine, rating: r.rating, price_band: r.price_band, is_open: r.is_open as boolean,
       distance_km: tr.distance_km, eta_minutes: Math.min(...dishes.map((d) => d.prep_minutes)) + tr.travel_minutes,
-      ...publicRestaurant(r), matching_dishes: dishes.slice(0, 5).map((d) => publicDish(d, user, tr)), matching_dish_count: dishes.length,
+      ...publicRestaurant(r), matching_dishes: dishes.slice(0, 3).map((d) => publicDish(d, user, tr)), matching_dish_count: dishes.length,
     });
   }
   out.sort((x, y) => y.rating - x.rating || x.eta_minutes - y.eta_minutes);
-  return { city, count: out.length, restaurants: out.slice(0, Math.min(a.limit ?? 8, 25)) };
+  return { city, count: out.length, restaurants: out.slice(0, Math.min(a.limit ?? 5, 25)) };
 }
 
 export interface MenuArgs { restaurant_id: string; max_price?: number; min_spice?: number; max_spice?: number; query?: string; include_blocked?: boolean }

@@ -74,19 +74,29 @@ function toOpenAI(system: string, contents: Content[]) {
   return msgs;
 }
 
+const GROQ_FALLBACKS = ["openai/gpt-oss-20b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b"];
+const exhaustedModels = new Set<string>();
+let activeGroqModel = GROQ_MODEL;
+
 export async function* streamGroq(opts: { system: string; contents: Content[]; tools: FnDecl[]; signal?: AbortSignal }):
   AsyncGenerator<{ type: "text"; delta: string } | { type: "calls"; parts: Part[]; allParts: Part[] } | { type: "usage"; usage: Usage }> {
   const key = process.env.GROQ_API_KEY;
   if (!key) throw new Error("GROQ_API_KEY is not set");
-  const body = JSON.stringify({
-    model: GROQ_MODEL, stream: true, stream_options: { include_usage: true }, temperature: 0.2, messages: toOpenAI(opts.system, opts.contents),
+  const makeBody = (model: string) => JSON.stringify({
+    model, stream: true, stream_options: { include_usage: true }, temperature: 0.2, messages: toOpenAI(opts.system, opts.contents),
     tools: opts.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parametersJsonSchema } })),
   });
   let res: Response | undefined;
-  for (let attempt = 0; attempt < 7; attempt++) {
-    res = await fetch("https://api.groq.com/openai/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body, signal: opts.signal });
+  for (let attempt = 0; attempt < 8; attempt++) {
+    res = await fetch("https://api.groq.com/openai/v1/chat/completions", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: makeBody(activeGroqModel), signal: opts.signal });
     if (res.ok) break;
-    if (![429, 500, 502, 503].includes(res.status) || attempt === 6) throw new Error(`Groq ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const errText = await res.text();
+    if (res.status === 429 && /requests per day|tokens per day/i.test(errText)) {
+      exhaustedModels.add(activeGroqModel);
+      const next = GROQ_FALLBACKS.find((m) => !exhaustedModels.has(m));
+      if (next) { console.warn(`[groq] ${activeGroqModel} daily quota hit; switching to ${next}`); activeGroqModel = next; continue; }
+    }
+    if (![429, 500, 502, 503].includes(res.status) || attempt === 7) throw new Error(`Groq ${res.status}: ${errText.slice(0, 300)}`);
     const ra = Number(res.headers.get("retry-after"));
     await new Promise((r) => setTimeout(r, Math.min(60000, ra > 0 ? ra * 1000 + 500 : 3000 * 2 ** attempt)));
   }
