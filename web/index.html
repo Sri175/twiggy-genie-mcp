@@ -3,6 +3,7 @@
 <title>Twiggy Genie</title>
 <style>
 :root{--o:#fc8019;--bg:#f6f6f8;--ink:#1c1c28;--mut:#6b7280}
+[hidden]{display:none !important}
 *{box-sizing:border-box}body{margin:0;font:15px system-ui,sans-serif;background:var(--bg);color:var(--ink);height:100vh;display:flex;flex-direction:column}
 header{background:var(--o);color:#fff;padding:10px 18px;display:flex;justify-content:space-between;align-items:center}
 header b{font-size:18px}header small{opacity:.9}
@@ -34,7 +35,8 @@ aside{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
     <p><select id="city"><option>Bengaluru</option><option>Mumbai</option><option>Delhi</option><option>Hyderabad</option><option>Chennai</option><option>Pune</option></select></p>
     <p><input id="address" type="text" placeholder="delivery address"></p><p><input id="budget" type="text" placeholder="default budget ₹ (500)"></p></details>
   <button class="pri" id="signup">Sign up</button><button class="ghost" id="login">Log in</button>
-  <div class="mut" id="autherr"></div>
+  <button class="ghost" id="guest" style="font-size:13px">⚡ Quick Demo (Bengaluru · Veg · No Peanuts)</button>
+  <div id="autherr" style="color:#b91c1c;font-size:13px"></div>
 </div>
 <main id="app" hidden>
   <section id="chat"><div id="log"></div>
@@ -48,11 +50,17 @@ aside{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
 <script>
 const $=s=>document.querySelector(s);let token=localStorage.tw_token||"";const H=()=>({"content-type":"application/json",Authorization:"Bearer "+token});
 const STAGES=["PLACED","ACCEPTED","PREPARING","OUT_FOR_DELIVERY","DELIVERED"];const esc=s=>String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
-async function authCall(kind){const b={email:$("#email").value,password:$("#pw").value};
- if(kind==="signup")Object.assign(b,{diet:$("#diet").value,city:$("#city").value,address:$("#address").value||undefined,budget:+$("#budget").value||undefined,allergens:$("#allergens").value.split(",").map(s=>s.trim()).filter(Boolean)});
- const r=await fetch("/api/auth/"+kind,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)});const j=await r.json();
- if(!r.ok){$("#autherr").textContent=j.message;return}token=j.token;localStorage.tw_token=token;start()}
+async function authCall(kind){$("#autherr").textContent="";
+ try{const b={email:$("#email").value.trim(),password:$("#pw").value};
+  if(kind==="signup")Object.assign(b,{diet:$("#diet").value,city:$("#city").value,address:$("#address").value||undefined,budget:+$("#budget").value||undefined,allergens:$("#allergens").value.split(",").map(s=>s.trim()).filter(Boolean)});
+  const r=await fetch("/api/auth/"+kind,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)});const j=await r.json();
+  if(!r.ok){$("#autherr").textContent=j.message||"Authentication failed";return}token=j.token;localStorage.tw_token=token;start()}
+ catch(e){$("#autherr").textContent="Network error: "+e.message}}
 $("#signup").onclick=()=>authCall("signup");$("#login").onclick=()=>authCall("login");
+$("#guest").onclick=async()=>{$("#autherr").textContent="";
+ try{const r=await fetch("/api/eval/token",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({diet:"veg",allergens:["peanut"],city:"Bengaluru",budget:500})});
+  const j=await r.json();if(!r.ok){$("#autherr").textContent=j.message||"Failed";return}token=j.token;localStorage.tw_token=token;start()}
+ catch(e){$("#autherr").textContent="Network error: "+e.message}};
 $("#logout").onclick=()=>{localStorage.removeItem("tw_token");location.reload()};
 $("#reset").onclick=async()=>{await fetch("/api/chat/reset",{method:"POST",headers:H()});$("#log").innerHTML="";}
 async function start(){const r=await fetch("/api/me",{headers:H()});if(!r.ok){localStorage.removeItem("tw_token");return}
@@ -84,7 +92,9 @@ async function liveEvents(){ // G3: SSE order updates, pushed into chat too
    const prev=orders[o.order_id];renderOrder(o);if(!prev||prev.status!==o.status)bubble("a",`📦 Order ${o.order_id}: ${o.status.replaceAll("_"," ")}`)}}}
 async function sendText(t){t=t.trim();if(!t)return;$("#msg").value="";bubble("u",t);
  let cur=null,fullReply="";const calls={};
- const r=await fetch("/api/chat",{method:"POST",headers:H(),body:JSON.stringify({message:t})});const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
+ const r=await fetch("/api/chat",{method:"POST",headers:H(),body:JSON.stringify({message:t})});
+ if(!r.ok){const err=await r.json().catch(()=>({message:"HTTP "+r.status}));bubble("a","⚠️ "+(err.message||"Request failed"));return}
+ const rd=r.body.getReader(),dec=new TextDecoder();let buf="";
  for(;;){const{done,value}=await rd.read();if(done)break;buf+=dec.decode(value,{stream:true});let i;
   while((i=buf.indexOf("\n\n"))>=0){const ev=buf.slice(0,i);buf=buf.slice(i+2);if(!ev.startsWith("data: "))continue;const e=JSON.parse(ev.slice(6));
    if(e.type==="text"){if(!cur)cur=bubble("a","");cur.textContent+=e.delta;fullReply+=e.delta;$("#log").scrollTop=1e9}
