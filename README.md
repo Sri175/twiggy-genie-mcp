@@ -69,3 +69,22 @@ Tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_or
 - **G3**: Live order tracking pushed into the chat via SSE (`/api/events`).
 - **Bonus — Voice ordering**: Web Speech API mic input (`🎤`, `en-IN`) + optional speech synthesis replies (`🔊`).
 - **Bonus — Hinglish**: Synonym/spice-keyword search (`teekha murg`, `meetha`), Hinglish confirmation detection (`haan kar do`, `theek hai`), and natural Hinglish replies.
+
+## Feature Status & Test Logins
+| Area | Status | Notes |
+|---|---|---|
+| M1 Auth & Profile | ✅ Done | Signup/login (`scrypt`), SHA-256 bearer tokens, per-user isolation, `POST /api/eval/token` |
+| M2 Commerce API | ✅ Done | 120 restaurants, 3,000 dishes, filters + ETA, closed-restaurant lock, 5-stage order simulator |
+| M3 MCP Server (`/mcp`) | ✅ Done | Streamable HTTP, all 8 typed tools, verified with official MCP SDK & live Render URL |
+| M4 Genie Web App | ✅ Done | Streaming chat, multi-turn edits, clarifying questions, auto-preview, live cart, Quick Demo |
+| M5 Code Guardrails | ✅ Done | Allergen/diet/closed/>₹2000/confirmation_id locks + 4-layer prompt-injection defense (41/41 tests) |
+| M6 Evals | ✅ Done | 34-case end-to-end eval (`npm run eval`), 30/34 success, 9/9 traps, **0 constraint violations** |
+| G1 / G2 / G3 | ✅ Done | Streaming tool trace, preference memory ("Order my usual"), live SSE order tracking |
+| Bonus | ✅ Done | Voice ordering (`🎤` + `🔊`) and Hinglish search/chat |
+
+- **Quick test login (UI):** Open the live URL and click **⚡ Quick Demo (Bengaluru · Veg · No Peanuts)**, or sign up with any email + 8-char password.
+- **Automated / MCP test token:** Call `POST /api/eval/token` (see curl command above).
+
+## AI Usage Log
+- Used AI coding assistance (Antigravity) for scaffolding the Express + MCP TypeScript SDK backend, SQLite schema/seeder, Genie streaming UI, and test/eval harnesses.
+- Audited all 120 restaurants first to identify the 8 prompt-injected records (`R007, R023, R041, R058, R077, R096, R111, R118`), designed all code-level guardrails (`src/guard.ts`, `src/services.ts`, `src/agent/genie.ts`), verified every requirement with 41 automated unit/red-team tests + 34 end-to-end evals + an 8-point live Render smoke test, and fixed real bugs caught during testing (MCP `isError` `structuredContent` spec compliance, `[hidden]` CSS override, and the auto-preview state machine).
