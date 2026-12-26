@@ -31,7 +31,7 @@ WHEN TO ASK vs ACT
 
 export type Emit = (e: Record<string, unknown>) => void;
 
-const AFFIRM = /^\s*(yes|y|yeah|yep|yup|yes please|ok|okay|sure|confirm|confirmed|go ahead|place it|place the order|order it|do it|haan|ha|han|kar do|order kar do|bhej do|ho jaye|theek hai|thik hai|pakka|bilkul|absolutely)\b[\s.!]*(please|now|pls|go ahead|bhai|ji)?[\s.!]*$/i;
+const AFFIRM = /^\s*(yes|y|yeah|yep|yup|yes please|ok|okay|sure|confirm|confirmed|go ahead|place it|place the order|order it|do it|haan|ha|han|kar do|order kar do|bhej do|ho jaye|theek hai|thik hai|pakka|bilkul|absolutely)(\s+(please|now|pls|go ahead|bhai|ji|kar do|order kar do|bhej do|theek hai|thik hai))?[\s.!]*$/i;
 export function isAffirmative(t: string): boolean {
   const s = t.trim();
   return s.length <= 40 && AFFIRM.test(s) && !/\b(no|not|don'?t|but|except|instead|change|cancel|wait)\b/i.test(s);
