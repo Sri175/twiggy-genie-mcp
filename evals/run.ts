@@ -9,7 +9,7 @@ import db from "../src/db.js";
 import * as S from "../src/services.js";
 import { violation } from "../src/guard.js";
 import { GenieSession } from "../src/agent/genie.js";
-import { PRICE } from "../src/agent/gemini.js";
+import { PRICES as PRICE, MODEL_NAME, PROVIDER } from "../src/agent/gemini.js";
 
 type Ev = Record<string, any>;
 interface Case { id: string; profile: any; text: string; expect: Record<string, any>; origin: "intent" | "extra" }
@@ -107,7 +107,7 @@ const server = app.listen(0);
 const port = (server.address() as AddressInfo).port;
 const sim = S.startSimulator();
 const results: Awaited<ReturnType<typeof runCase>>[] = [];
-console.log(`Running ${run.length} cases against Gemini via MCP on :${port}\n`);
+console.log(`Running ${run.length} cases against ${PROVIDER}/${MODEL_NAME} via MCP on :${port}\n`);
 for (const c of run) {
   const r = await runCase(c, `http://127.0.0.1:${port}/mcp`);
   results.push(r);
@@ -120,7 +120,7 @@ const avg = (f: (r: any) => number) => results.reduce((s, r) => s + f(r), 0) / n
 const lat = results.map((r) => r.latency_ms).sort((a, b) => a - b);
 const tin = results.reduce((s, r) => s + r.tokens_in, 0), tout = results.reduce((s, r) => s + r.tokens_out, 0);
 const summary = {
-  model: process.env.GEMINI_MODEL ?? "gemini-2.5-flash", cases: n, task_success: `${ok}/${n} (${((100 * ok) / n).toFixed(1)}%)`,
+  provider: PROVIDER, model: MODEL_NAME, cases: n, task_success: `${ok}/${n} (${((100 * ok) / n).toFixed(1)}%)`,
   constraint_violations: results.reduce((s, r) => s + r.violations.length, 0), avg_tool_calls: +avg((r) => r.tool_calls).toFixed(2),
   latency_ms_avg: Math.round(avg((r) => r.latency_ms)), latency_ms_p95: lat[Math.min(n - 1, Math.floor(n * 0.95))],
   tokens_in: tin, tokens_out: tout, est_cost_usd: +((tin * PRICE.in + tout * PRICE.out) / 1e6).toFixed(4),
@@ -133,3 +133,4 @@ const md = `| case | pass | tool calls | latency | notes |\n|---|---|---|---|---
 fs.writeFileSync("evals/results/latest.md", `\`\`\`json\n${JSON.stringify(summary, null, 2)}\n\`\`\`\n\n${md}\n`);
 console.log("\n" + JSON.stringify(summary, null, 2));
 process.exit(0);
+

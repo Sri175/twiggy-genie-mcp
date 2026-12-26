@@ -2,7 +2,7 @@
 // Safety that does not depend on the model lives in `gate()` below.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { Content, FnDecl, Part, Usage, streamGemini } from "./gemini.js";
+import { Content, FnDecl, Part, Usage, streamLLM } from "./gemini.js";
 import { looksInjected } from "../guard.js";
 
 export const SYSTEM_PROMPT = `You are Genie, Twiggy's food-ordering assistant (India, prices in ₹). You act ONLY through the provided tools.
@@ -105,7 +105,7 @@ export class GenieSession {
 
     for (let step = 0; step < 10; step++) {
       let calls: Part[] = []; let all: Part[] = [];
-      for await (const ev of streamGemini({ system: SYSTEM_PROMPT, contents: this.history, tools: this.tools, signal })) {
+      for await (const ev of streamLLM({ system: SYSTEM_PROMPT, contents: this.history, tools: this.tools, signal })) {
         if (ev.type === "text") emit({ type: "text", delta: ev.delta });
         else if (ev.type === "usage") { this.usage.input += ev.usage.input; this.usage.output += ev.usage.output; }
         else { calls = ev.parts; all = ev.allParts; }
@@ -145,3 +145,4 @@ export class GenieSession {
     return `profile: diet=${me.diet}, allergens=[${me.allergens.join(",")}], city=${me.city}, default_budget=₹${me.budget}`;
   }
 }
+
